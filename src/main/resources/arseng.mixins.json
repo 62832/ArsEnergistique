@@ -8,6 +8,7 @@
     "FilterableItemHandlerMixin",
     "InvUtilMixin",
     "ScribesTileMixin",
+    "SourceUtilMixin",
     "WixieCauldronTileMixin"
   ],
   "injectors": {

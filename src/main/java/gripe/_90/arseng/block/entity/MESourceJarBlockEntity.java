@@ -2,7 +2,9 @@ package gripe._90.arseng.block.entity;
 
 import java.util.Set;
 
+import com.google.common.primitives.Ints;
 import com.hollingsworth.arsnouveau.api.source.ISourceCap;
+import com.hollingsworth.arsnouveau.api.source.ISourceTile;
 import com.hollingsworth.arsnouveau.setup.registry.CapabilityRegistry;
 
 import net.minecraft.core.BlockPos;
@@ -25,8 +27,9 @@ import appeng.blockentity.grid.AENetworkedBlockEntity;
 import gripe._90.arseng.definition.ArsEngBlockEntities;
 import gripe._90.arseng.me.key.SourceKey;
 
-public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements ISourceCap, ServerTickingBlockEntity {
+public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements ISourceTile, ServerTickingBlockEntity {
     private final IActionSource actionSource = IActionSource.ofMachine(this);
+    private final ISourceCap sourceCap = new SourceCap();
     private int clientSideFill;
 
     public MESourceJarBlockEntity(BlockPos pos, BlockState blockState) {
@@ -38,11 +41,16 @@ public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements IS
         event.registerBlockEntity(
                 AECapabilities.IN_WORLD_GRID_NODE_HOST, ArsEngBlockEntities.ME_SOURCE_JAR.get(), (be, ctx) -> be);
         event.registerBlockEntity(
-                CapabilityRegistry.SOURCE_CAPABILITY, ArsEngBlockEntities.ME_SOURCE_JAR.get(), (be, ctx) -> be);
+                CapabilityRegistry.SOURCE_CAPABILITY,
+                ArsEngBlockEntities.ME_SOURCE_JAR.get(),
+                (be, ctx) -> be.sourceCap);
     }
 
-    @Override
     public int receiveSource(int source, boolean simulate) {
+        if (source <= 0) {
+            return 0;
+        }
+
         var grid = getMainNode().getGrid();
         return grid != null && getMainNode().isActive()
                 ? (int) StorageHelper.poweredInsert(
@@ -55,8 +63,11 @@ public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements IS
                 : 0;
     }
 
-    @Override
     public int extractSource(int source, boolean simulate) {
+        if (source <= 0) {
+            return 0;
+        }
+
         var grid = getMainNode().getGrid();
         return grid != null && getMainNode().isActive()
                 ? (int) StorageHelper.poweredExtraction(
@@ -70,23 +81,18 @@ public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements IS
     }
 
     @Override
-    public boolean canAcceptSource(int source) {
-        return receiveSource(source, true) > 0;
-    }
-
-    @Override
-    public boolean canProvideSource(int source) {
-        return extractSource(source, true) > 0;
-    }
-
-    @Override
-    public int getMaxExtract() {
+    public int getTransferRate() {
         return getMainNode().isActive() ? Integer.MAX_VALUE : 0;
     }
 
     @Override
-    public int getMaxReceive() {
-        return getMainNode().isActive() ? Integer.MAX_VALUE : 0;
+    public boolean canAcceptSource() {
+        return receiveSource(1, true) > 0 && getSource() < getMaxSource();
+    }
+
+    @Override
+    public boolean canProvideSource() {
+        return extractSource(1, true) > 0;
     }
 
     @Override
@@ -105,28 +111,54 @@ public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements IS
     }
 
     @Override
-    public int getSourceCapacity() {
+    public int getMaxSource() {
         var grid = getMainNode().getGrid();
 
         if (grid == null) {
             return SourceKey.MAX_SOURCE;
         }
 
-        return getMainNode().isActive()
-                ? (int) grid.getStorageService()
-                        .getInventory()
-                        .insert(SourceKey.KEY, Integer.MAX_VALUE, Actionable.SIMULATE, actionSource)
-                : 0;
+        if (!getMainNode().isActive()) {
+            return 0;
+        }
+
+        var storage = grid.getStorageService().getInventory();
+        var stored = storage.extract(SourceKey.KEY, Integer.MAX_VALUE, Actionable.SIMULATE, actionSource);
+        var free = storage.insert(SourceKey.KEY, Integer.MAX_VALUE, Actionable.SIMULATE, actionSource);
+        return Ints.saturatedCast(stored + free);
+    }
+
+    public int getSourceCapacity() {
+        return getMaxSource();
     }
 
     @Override
-    public void setSource(int source) {
+    public int setSource(int source) {
         throw new UnsupportedOperationException();
     }
 
     @Override
-    public void setMaxSource(int max) {
-        throw new UnsupportedOperationException();
+    public int addSource(int source, boolean simulate) {
+        return receiveSource(source, simulate);
+    }
+
+    @Override
+    public int addSource(int source) {
+        var current = getSource();
+        var inserted = receiveSource(source, false);
+        return Ints.saturatedCast((long) current + inserted);
+    }
+
+    @Override
+    public int removeSource(int source, boolean simulate) {
+        return extractSource(source, simulate);
+    }
+
+    @Override
+    public int removeSource(int source) {
+        var current = getSource();
+        var extracted = extractSource(source, false);
+        return Math.max(0, current - extracted);
     }
 
     @Override
@@ -174,5 +206,57 @@ public class MESourceJarBlockEntity extends AENetworkedBlockEntity implements IS
     @Override
     public Set<Direction> getGridConnectableSides(BlockOrientation orientation) {
         return Set.of(Direction.UP, Direction.DOWN, orientation.getSide(RelativeSide.BACK));
+    }
+
+    private class SourceCap implements ISourceCap {
+        @Override
+        public boolean canAcceptSource(int source) {
+            return MESourceJarBlockEntity.this.receiveSource(source, true) > 0;
+        }
+
+        @Override
+        public boolean canProvideSource(int source) {
+            return MESourceJarBlockEntity.this.extractSource(source, true) > 0;
+        }
+
+        @Override
+        public int getMaxExtract() {
+            return MESourceJarBlockEntity.this.getTransferRate();
+        }
+
+        @Override
+        public int getMaxReceive() {
+            return MESourceJarBlockEntity.this.getTransferRate();
+        }
+
+        @Override
+        public int getSource() {
+            return MESourceJarBlockEntity.this.getSource();
+        }
+
+        @Override
+        public int getSourceCapacity() {
+            return MESourceJarBlockEntity.this.getMaxSource();
+        }
+
+        @Override
+        public void setSource(int source) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setMaxSource(int max) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int receiveSource(int source, boolean simulate) {
+            return MESourceJarBlockEntity.this.receiveSource(source, simulate);
+        }
+
+        @Override
+        public int extractSource(int source, boolean simulate) {
+            return MESourceJarBlockEntity.this.extractSource(source, simulate);
+        }
     }
 }
